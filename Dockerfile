@@ -6,26 +6,29 @@
 # You may obtain a copy of the License at the LICENSE file in
 # the root directory of this source tree.
 
-FROM docker.io/library/golang:1.26.3-alpine AS builder
-
-RUN apk add --update --no-cache make
-
+FROM --platform=$BUILDPLATFORM cgr.dev/chainguard/go:latest-dev AS builder
+RUN apk update && apk add --no-cache make
 WORKDIR /go/src/terraform-docs
 
-COPY go.mod .
-COPY go.sum .
+# Target architecture/OS arguments automatically populated by Docker Buildx
+ARG TARGETOS
+ARG TARGETARCH
+
+# Copy dependency manifests first to leverage Docker layer caching
+COPY go.mod go.sum ./
 RUN go mod download
-
 COPY . .
-RUN make build
 
-################
+# Cross-compile the statically-linked binary for the target architecture
+RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} make build
 
-FROM docker.io/library/alpine:3.23.4
+# Use Chainguard's minimal, distroless-like static runtime image
+FROM cgr.dev/chainguard/static:latest
 
-# Mitigate CVE-2023-5363
-RUN apk add --no-cache --upgrade "openssl>=3.1.4-r1"
+ARG TARGETOS
+ARG TARGETARCH
 
-COPY --from=builder /go/src/terraform-docs/bin/linux-*/terraform-docs /usr/local/bin/
+# Copy the statically linked binary to /usr/local/bin (which is in the default PATH)
+COPY --from=builder /go/src/terraform-docs/bin/${TARGETOS}-${TARGETARCH}/terraform-docs /usr/local/bin/terraform-docs
 
 ENTRYPOINT ["terraform-docs"]
